@@ -1,5 +1,23 @@
 {
   "description": "MEDAS Notary contract per network (docs/notary-contract-spec.md section 10). Clients pin this file at a commit and use the contract only on networks listed here; on all other networks they stay in phase 0. Before use they check that the code of the contract address on chain has code_sha256. Entries are only added; a migration to new code adds the new code_id and code_sha256 under 'codes', newest last. The git history of this file is the record.",
   "version": 1,
-  "networks": {}
+  "networks": {
+    "medasdigital-2": {
+      "address": "medas1ghd753shjuwexxywmgs4xz7x2q732vcnkm6h2pyv9s6ah3hylvrqejyaze",
+      "instantiate_tx": "680DC868DB92A6A6E496DCF224D563228BF3693C19661A91A7C106759A5A76FB",
+      "contract_admin": "medas1rtpn4veps600g8p5nm8e7m4pcggvgqv5cw04tv",
+      "codes": [
+        {
+          "code_id": 4,
+          "code_sha256": "1487721ae59465653638cdae9e98fb1a2f45239381cca78a2013d49d47a13e76",
+          "source": {
+            "repository": "https://github.com/oxygene76/medas-notary-contract",
+            "tag": "v0.2.0",
+            "commit": "25cd3e2ae5e8c14e3becea90576901a57e895f03"
+          },
+          "from_height": 10467863
+        }
+      ]
+    }
+  }
 }
