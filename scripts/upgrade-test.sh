@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 #
-# End-to-end rehearsal of the "v2" software upgrade on the local testnet.
+# End-to-end rehearsal of the "v3" software upgrade on the local testnet
+# (until 2026-12: the "v2" upgrade from v1.0.1; that variant is in the history).
 #
-# Old binary: the mainnet binary binaries/v1.0.1/medasdigitald. Like on the
-# validators it loads libwasmvm (v2.1.2) dynamically from a "system" library
-# path; here that is .localnet/syslib via LD_LIBRARY_PATH, because /lib must
-# not be touched. New binary: the static release build (make build-release),
-# which must not load that library at all. The library stays in place during
-# the switch, exactly as on mainnet.
+# Old binary: the mainnet release v2.0.0 (static, libwasmvm 2.2.9 linked in;
+# sha256 4df5db89...9bba). New binary: the static release build of this
+# checkout (make build-release, libwasmvm 3.0.10). Neither maps a libwasmvm.
 #
 #   1. fresh localnet with the old binary; create state: bank, wasm (store,
 #      instantiate, query), x/group (group, policy, proposal, vote),
@@ -16,18 +14,22 @@
 #   3. wait for the "UPGRADE NEEDED" halt; snapshot state at the last height
 #   4. restart the same home with the new binary (manual swap, no Cosmovisor)
 #   5. verify: upgrade applied, same state at the last pre-upgrade height,
-#      module versions, libwasmvm versions and loading, wasm query/execute
-#      and new upload, group proposal execution, distribution withdrawal,
-#      tokenfactory update, a gov proposal, bank send
+#      module versions (exactly the expected migrations), libwasmvm versions,
+#      wasm query/execute and new upload, group proposal execution,
+#      distribution withdrawal, tokenfactory update, a gov proposal, bank send,
+#      transactions signed by the old binary
 #   6. genesis export and validate-genesis, restart
 #
 # Wipes ./.localnet. The node keeps running afterwards
 # (stop: scripts/localnet.sh stop).
 #
 # Environment:
-#   UPGRADE_NAME     plan name (default v2)
+#   UPGRADE_NAME     plan name (default v3)
 #   UPGRADE_BUFFER   blocks between proposal and upgrade height (default 100)
-#   OLD_BINARY       default binaries/v1.0.1/medasdigitald (mainnet)
+#   OLD_BINARY       default build/upgrade-old/medasdigitald (the v2.0.0 release, checked by
+#                    OLD_SHA256; empty OLD_SHA256 skips the check)
+#   EXPECTED_MIGRATIONS  module=version pairs that must change, all others must not
+#                    (default "ibc=8 transfer=6")
 #   NEW_BINARY       default build/release/medasdigitald (static)
 #   SKIP_BUILD=1     do not run `make build-release`
 #   WASM_FILE        test contract (default hackatom.wasm from wasmd testdata)
@@ -35,16 +37,16 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OLD_BINARY="${OLD_BINARY:-$REPO_ROOT/binaries/v1.0.1/medasdigitald}"
+OLD_BINARY="${OLD_BINARY:-$REPO_ROOT/build/upgrade-old/medasdigitald}"
+# sha256 of the v2.0.0 release binary (proposal v2, docs/upgrades/v2.md)
+OLD_SHA256="${OLD_SHA256-4df5db896514dc9795173274ec745dc73b630c90082960b96aad75b508b99bba}"
 NEW_BINARY="${NEW_BINARY:-$REPO_ROOT/build/release/medasdigitald}"
-UPGRADE_NAME="${UPGRADE_NAME:-v2}"
+UPGRADE_NAME="${UPGRADE_NAME:-v3}"
 UPGRADE_BUFFER="${UPGRADE_BUFFER:-100}"
-OLD_WASMVM="2.1.2"
-NEW_WASMVM="2.2.9"
-# sha256 of the official wasmvm v2.1.2 libwasmvm.x86_64.so = the file on the validators
-OLD_LIBWASMVM_SHA256="015bdae5e70304f1e487981f90e3956754718fe7bdac4446aab0838fcb8b33e0"
+EXPECTED_MIGRATIONS="${EXPECTED_MIGRATIONS:-ibc=8 transfer=6}"
+OLD_WASMVM="2.2.9"
+NEW_WASMVM="3.0.10"
 GOMODCACHE="${GOMODCACHE:-$(go env GOMODCACHE 2>/dev/null || echo "$HOME/go/pkg/mod")}"
-OLD_LIBWASMVM_SRC="${OLD_LIBWASMVM_SRC:-$GOMODCACHE/github.com/!cosm!wasm/wasmvm/v2@v$OLD_WASMVM/internal/api/libwasmvm.x86_64.so}"
 WASM_FILE="${WASM_FILE:-$GOMODCACHE/github.com/!cosm!wasm/wasmd@v0.54.10/x/wasm/keeper/testdata/hackatom.wasm}"
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
@@ -55,7 +57,6 @@ BINARY="$OLD_BINARY"
 # shellcheck source=scripts/localnet.sh
 source "$REPO_ROOT/scripts/localnet.sh"
 
-SYSLIB="$LOCALNET_DIR/syslib"
 MV_BEFORE="$LOCALNET_DIR/module-versions-before.json"
 MV_AFTER="$LOCALNET_DIR/module-versions-after.json"
 PROPOSAL_FILE="$LOCALNET_DIR/upgrade-proposal.json"
@@ -127,8 +128,10 @@ tx() { # tx args... -> included tx JSON (fails on any error)
 }
 
 # ------------------------------------------------------------------ binaries
-step "0/6 binaries and system library"
+step "0/6 binaries"
 [ -x "$OLD_BINARY" ] || die "old binary missing: $OLD_BINARY"
+[ -z "$OLD_SHA256" ] || [ "$(sha256 "$OLD_BINARY")" = "$OLD_SHA256" ] || die "old binary is not the expected release (sha256 $(sha256 "$OLD_BINARY"))"
+readelf -d "$OLD_BINARY" 2>&1 | grep -q "no dynamic section" || die "old binary is not statically linked"
 [ -x "$NEW_BINARY" ] || die "new binary missing: $NEW_BINARY (make build-release)"
 [ -f "$WASM_FILE" ] || die "wasm file missing: $WASM_FILE"
 readelf -d "$NEW_BINARY" 2>&1 | grep -q "no dynamic section" || die "new binary is not statically linked"
@@ -138,20 +141,17 @@ log "new: $NEW_BINARY sha256 $(sha256 "$NEW_BINARY") (static)"
 require_tools
 stop_node
 wipe_localnet
-mkdir -p "$SYSLIB"
-cp "$OLD_LIBWASMVM_SRC" "$SYSLIB/libwasmvm.x86_64.so"
-[ "$(sha256 "$SYSLIB/libwasmvm.x86_64.so")" = "$OLD_LIBWASMVM_SHA256" ] || die "libwasmvm $OLD_WASMVM checksum mismatch"
-export LD_LIBRARY_PATH="$SYSLIB"
-log "system library: $SYSLIB/libwasmvm.x86_64.so ($OLD_WASMVM, sha256 $OLD_LIBWASMVM_SHA256)"
+# The wasm data directory of medasdigitald is <DefaultNodeHome>/wasm (app/wasm.go),
+# not <--home>/wasm: keep it inside the localnet.
+export MEDASDIGITAL_HOME="$HOME_DIR"
 
 # ----------------------------------------------------------- old: create state
 step "1/6 fresh localnet with OLD binary ($("$OLD_BINARY" version --home "$HOME_DIR")), create state"
 init_chain
 start_node
 wait_for_blocks 3
-loaded="$(node_libwasmvm)"
-[ "$loaded" = "$SYSLIB/libwasmvm.x86_64.so" ] || die "old node loads libwasmvm from '$loaded'"
-log "old node loads $loaded"
+[ -z "$(node_libwasmvm)" ] || die "old node maps a libwasmvm: $(node_libwasmvm)"
+log "old node maps no libwasmvm (static)"
 v="$(bin query wasm libwasmvm-version)"
 [ "$v" = "$OLD_WASMVM" ] || die "old libwasmvm-version $v"
 log "libwasmvm-version (old): $v"
@@ -192,8 +192,8 @@ tx tokenfactory create-denom "$TF_DENOM" "Test token" TST 6 https://example.org 
 log "tokenfactory: $(q tokenfactory show-denom "$TF_DENOM" | jq -c '.denom | {denom, owner, supply, maxSupply}')"
 
 module_versions >"$MV_BEFORE"
-# Must match mainnet exactly (q upgrade module-versions on a validator).
-diff <(jq -S . "$MAINNET_MV") <(jq -S . "$MV_BEFORE") || die "module versions of v1.0.1 differ from mainnet ($MAINNET_MV)"
+# Must match mainnet exactly (q upgrade module-versions on a validator; unchanged by v2).
+diff <(jq -S . "$MAINNET_MV") <(jq -S . "$MV_BEFORE") || die "module versions of the old binary differ from mainnet ($MAINNET_MV)"
 log "module versions before = mainnet ($(jq length "$MV_BEFORE") modules, $MAINNET_MV)"
 
 # ------------------------------------------------------------------ proposal
@@ -241,7 +241,7 @@ cache_before="$(find "$HOME_DIR/wasm" -maxdepth 4 -type d | sed "s|$HOME_DIR/||"
 stop_node
 
 # ---------------------------------------------------------------- new binary
-step "4/6 restarting with NEW binary ($("$NEW_BINARY" version --home "$HOME_DIR")), library left in place"
+step "4/6 restarting with NEW binary ($("$NEW_BINARY" version --home "$HOME_DIR"))"
 BINARY="$NEW_BINARY"
 start_node
 wait_for_blocks $((upgrade_height + 3))
@@ -253,8 +253,7 @@ if echo "$new_log" | grep -E " (ERR|ERROR) |panic" | grep -v "grpc\|p2p\|pex" | 
 	die "errors in the new binary's log"
 fi
 [ -z "$(node_libwasmvm)" ] || die "new node maps a libwasmvm: $(node_libwasmvm)"
-[ "$(sha256 "$SYSLIB/libwasmvm.x86_64.so")" = "$OLD_LIBWASMVM_SHA256" ] || die "system library changed"
-log "new node maps no libwasmvm; system library untouched (sha256 unchanged)"
+log "new node maps no libwasmvm (static)"
 
 # ------------------------------------------------------------------- verify
 step "5/6 verification"
@@ -267,8 +266,13 @@ diff "$LOCALNET_DIR/state-old.json" "$LOCALNET_DIR/state-new.json" || die "state
 log "state at height $last_height identical via old and new binary (balances, supply, contract, group, tokenfactory)"
 
 module_versions >"$MV_AFTER"
-diff <(jq -S . "$MV_BEFORE") <(jq -S . "$MV_AFTER") || die "module versions changed (no dependency brings a migration)"
-log "module versions unchanged ($(jq length "$MV_AFTER") modules)"
+# Expected: exactly the migrations in EXPECTED_MIGRATIONS; every other module unchanged.
+expected="$(jq -S . "$MV_BEFORE")"
+for kv in $EXPECTED_MIGRATIONS; do
+	expected="$(echo "$expected" | jq -S --arg m "${kv%%=*}" --argjson v "${kv#*=}" '.[$m] = $v')"
+done
+diff <(echo "$expected") <(jq -S . "$MV_AFTER") || die "module versions after the upgrade differ from the expected migrations ($EXPECTED_MIGRATIONS)"
+log "module versions: exactly the expected migrations ($EXPECTED_MIGRATIONS), all others unchanged ($(jq length "$MV_AFTER") modules)"
 
 v="$(bin query wasm libwasmvm-version)"
 [ "$v" = "$NEW_WASMVM" ] || die "new libwasmvm-version $v"
@@ -317,15 +321,15 @@ log "gov: proposal $pid passed"
 
 smoke_test
 
-# Transactions signed by the old v1.0.1 binary (older protobuf / x/tx
-# encoding) must be accepted by v2 for both sign modes. This checks that the
+# Transactions signed by the old binary (older protobuf / x/tx encoding) must
+# be accepted by the new one for both sign modes. This checks that the
 # dependency updates did not change tx decoding or sign bytes.
 for mode in direct amino-json; do
 	bob_before="$(balance_of "$BOB")"
 	res="$(BINARY="$OLD_BINARY" bin tx bank send alice "$BOB" "1000$DENOM" --sign-mode "$mode" "${tx_flags[@]}")"
 	wait_tx "$res" >/dev/null
-	[ "$(balance_of "$BOB")" -eq $((bob_before + 1000)) ] || die "tx signed by v1.0.1 ($mode) not applied"
-	log "tx signed by v1.0.1 with sign mode $mode accepted by v2"
+	[ "$(balance_of "$BOB")" -eq $((bob_before + 1000)) ] || die "tx signed by the old binary ($mode) not applied"
+	log "tx signed by the old binary with sign mode $mode accepted by the new one"
 done
 
 # ------------------------------------------------------------ genesis export
@@ -340,7 +344,7 @@ wait_for_new_blocks 2
 echo
 echo "========================================================================"
 echo " UPGRADE TEST PASSED: \"$UPGRADE_NAME\" applied at height $upgrade_height"
-echo " old: $("$OLD_BINARY" version --home "$HOME_DIR") (libwasmvm $OLD_WASMVM from $SYSLIB)"
+echo " old: $("$OLD_BINARY" version --home "$HOME_DIR") (static, libwasmvm $OLD_WASMVM)"
 echo " new: $("$NEW_BINARY" version --home "$HOME_DIR") (static, libwasmvm $NEW_WASMVM)"
 echo " node keeps running (height $(height)); stop with: scripts/localnet.sh stop"
 echo "========================================================================"
