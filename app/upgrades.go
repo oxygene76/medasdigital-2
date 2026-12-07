@@ -7,6 +7,7 @@ import (
 
 	"medasdigital/app/upgrades"
 	v2 "medasdigital/app/upgrades/v2"
+	v3 "medasdigital/app/upgrades/v3"
 )
 
 // Upgrades lists all software upgrades known to this binary. Never remove an
@@ -14,6 +15,7 @@ import (
 // binary that lacks the handler of the last applied upgrade.
 var Upgrades = []upgrades.Upgrade{
 	v2.Upgrade,
+	v3.Upgrade,
 }
 
 // setUpgradeHandlers registers the handler of every upgrade in Upgrades.

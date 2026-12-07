@@ -17,8 +17,7 @@ import (
 	distrkeeper "github.com/cosmos/cosmos-sdk/x/distribution/keeper"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	"github.com/cosmos/gogoproto/proto"
-	ibcfee "github.com/cosmos/ibc-go/v8/modules/apps/29-fee"
-	porttypes "github.com/cosmos/ibc-go/v8/modules/core/05-port/types"
+	porttypes "github.com/cosmos/ibc-go/v10/modules/core/05-port/types"
 )
 
 // registerWasmModules register CosmWasm keepers and non dependency inject modules.
@@ -32,8 +31,6 @@ func (app *App) registerWasmModules(
 	); err != nil {
 		panic(err)
 	}
-
-	scopedWasmKeeper := app.CapabilityKeeper.ScopeToModule(wasmtypes.ModuleName)
 
 	// wasmd 0.54 split WasmConfig into NodeConfig (app.toml [wasm], node-local)
 	// and VMConfig (consensus-relevant Wasm limits; empty = wasmvm defaults).
@@ -51,14 +48,13 @@ func (app *App) registerWasmModules(
 		app.BankKeeper,
 		app.StakingKeeper,
 		distrkeeper.NewQuerier(app.DistrKeeper),
-		app.IBCFeeKeeper, // ISC4 Wrapper: fee IBC middleware
+		app.IBCKeeper.ChannelKeeper, // ICS-4 wrapper: no middleware (ICS-29 fee removed in v3)
 		app.IBCKeeper.ChannelKeeper,
-		app.IBCKeeper.PortKeeper,
-		scopedWasmKeeper,
+		app.IBCKeeper.ChannelKeeperV2, // required by wasmd v0.61; IBC v2 itself stays off (empty v2 router)
 		app.TransferKeeper,
 		app.MsgServiceRouter(),
 		app.GRPCQueryRouter(),
-		DefaultNodeHome,
+		DefaultNodeHome, // wasmd joins "wasm": the contract code stays in <DefaultNodeHome>/wasm, as in v2
 		nodeConfig,
 		wasmtypes.VMConfig{},
 		wasmkeeper.BuiltInCapabilities(),
@@ -92,7 +88,6 @@ func (app *App) registerWasmModules(
 			return nil, fmt.Errorf("failed to register snapshot extension: %s", err)
 		}
 	}
-	app.ScopedWasmKeeper = scopedWasmKeeper
 
 	if err := app.setPostHandler(); err != nil {
 		return nil, err
@@ -109,10 +104,9 @@ func (app *App) registerWasmModules(
 		return nil, err
 	}
 
-	// Create fee enabled wasm ibc Stack
-	var wasmStack porttypes.IBCModule
-	wasmStack = wasm.NewIBCHandler(app.WasmKeeper, app.IBCKeeper.ChannelKeeper, app.IBCFeeKeeper)
-	wasmStack = ibcfee.NewIBCMiddleware(wasmStack, app.IBCFeeKeeper)
+	// wasm IBC stack (without the ICS-29 fee middleware, removed in v3); the channel
+	// keeper also serves as the app version getter
+	var wasmStack porttypes.IBCModule = wasm.NewIBCHandler(app.WasmKeeper, app.IBCKeeper.ChannelKeeper, app.TransferKeeper, app.IBCKeeper.ChannelKeeper)
 
 	return wasmStack, nil
 }
