@@ -1,9 +1,12 @@
 # Building medasdigitald from source
 
-Operators normally use the release binaries from
-[GitHub Releases](https://github.com/oxygene76/medasdigital-2/releases). This page
-explains how to build a release yourself and how to check that your build
-matches the published binary.
+Operators use the release binaries from
+[GitHub Releases](https://github.com/oxygene76/medasdigital-2/releases) and compare
+their SHA-256 with the one published in the release. This page explains how to
+build a release yourself and how to check that your build matches the published
+binary. **From v2.0.0 on, build yourself only with the Docker build below** (pinned
+Go image); a build with a local Go installation is for development only and is not
+the release binary.
 
 **Always build from a release tag, never from `main`.** `main` may contain
 changes that are not part of the software running on the network. A binary
@@ -17,7 +20,8 @@ version. `make build` refuses to run with a different Go version.
 | Release | Go | libwasmvm | Linking |
 |---|---|---|---|
 | v1.0.1 | 1.22.11 | 2.1.2 | dynamic (`libwasmvm.x86_64.so` must be installed) |
-| v2.0.0 (upcoming) | 1.26.8 | 2.2.9 | static (musl), built in Docker |
+| v2.0.0 | 1.26.8 | 2.2.9 | static (musl), built in Docker |
+| v3 (upcoming) | 1.26.11 | 3.0.10 | static (musl), built in Docker |
 
 ## Requirements
 
@@ -56,7 +60,7 @@ Checks of the result:
 ```sh
 ldd build/release/medasdigitald                          # not a dynamic executable
 build/release/medasdigitald version --long | grep -E '^(version|commit|go|build_tags):'
-build/release/medasdigitald query wasm libwasmvm-version # 2.2.9
+build/release/medasdigitald query wasm libwasmvm-version # 2.2.9 for v2.0.0, 3.0.10 for v3
 ```
 
 ## v1.0.1
