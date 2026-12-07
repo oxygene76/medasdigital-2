@@ -14,8 +14,8 @@ ARG GO_IMAGE=golang:1.26.8-alpine3.24@sha256:8ac98ca534ac3f51e1f420a1dd2c15e74c7
 
 FROM ${GO_IMAGE} AS builder
 
-ARG WASMVM_VERSION=v2.2.9
-ARG WASMVM_MUSLC_SHA256=56e7c590fe11a6a51381c80c2710f71af1244acfb8cd1d5839d638313b7bd401
+ARG WASMVM_VERSION=v3.0.10
+ARG WASMVM_MUSLC_SHA256=6b61a55dc23ce9d045faf0e1e36c3b8d78c45e957be9c6be94eb51c9f18a4406
 ARG VERSION
 ARG COMMIT
 
@@ -34,7 +34,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 # The static library must match the wasmvm version in go.mod.
 RUN GOTOOLCHAIN=local go mod download && GOTOOLCHAIN=local go mod verify \
- && test "$(GOTOOLCHAIN=local go list -m -f '{{.Version}}' github.com/CosmWasm/wasmvm/v2)" = "${WASMVM_VERSION}"
+ && test "$(GOTOOLCHAIN=local go list -m -f '{{.Version}}' github.com/CosmWasm/wasmvm/v3)" = "${WASMVM_VERSION}"
 
 COPY . .
 RUN test -n "${VERSION}" && test -n "${COMMIT}" \
