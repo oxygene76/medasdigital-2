@@ -8,9 +8,9 @@ Cosmos SDK chain, originally scaffolded with Ignite (depinject, `app/app_config.
 | Binary | `medasdigitald` |
 | Bech32 prefix | `medas` (`medasvaloper`, `medasvalcons`) |
 | Denom | `umedas` |
-| Stack (branch `feat/security-v2`, upgrade `v2`) | Cosmos SDK v0.50.15, CometBFT v0.38.26, wasmd v0.54.10 (wasmvm v2.2.9), ibc-go v8.8.0 |
-| Stack of mainnet v1.0.1 | Cosmos SDK v0.50.10, CometBFT v0.38.21, wasmd v0.53.0 (wasmvm v2.1.2), ibc-go v8.5.1 |
-| Go | 1.26.8 (go.mod: `go 1.23.2`, minimum required by wasmd v0.54.10; `toolchain go1.26.8`). v1.0.1 was built with 1.22.11 |
+| Stack (branch `feat/upgrade-v3`, upgrade `v3`) | Cosmos SDK v0.53.9, CometBFT v0.38.27, wasmd v0.61.17 (wasmvm v3.0.10), ibc-go v10.7.0 |
+| Stack of mainnet v2.0.0 | Cosmos SDK v0.50.15, CometBFT v0.38.26, wasmd v0.54.10 (wasmvm v2.2.9), ibc-go v8.8.0 |
+| Go | 1.26.11 (go.mod: `go 1.25.8`, `toolchain go1.26.11`). v2.0.0 was built with 1.26.8, v1.0.1 with 1.22.11 |
 
 Layout:
 - `app/` – app wiring. Most modules go through depinject (`app_config.go`); IBC and wasm are wired manually (`ibc.go`, `wasm.go`); ante handler in `ante.go`.
@@ -39,14 +39,21 @@ Release binaries are built statically (libwasmvm_muslc) and reproducibly in Dock
 make build-release [VERSION=<tag>]   # -> build/release/medasdigitald + .sha256
 ```
 
-Refuses to run on a dirty tree. Image by digest, Alpine packages by version,
-libwasmvm_muslc by sha256 and modules by go.sum are pinned (see `Dockerfile`).
-The result must show `ldd: not a dynamic executable`.
+Refuses to run on a dirty tree. Image by digest (`golang:1.26.11-alpine3.24`), Alpine
+packages by version, libwasmvm_muslc (v3.0.10) by sha256 and modules by go.sum are
+pinned (see `Dockerfile`). The result must show `ldd: not a dynamic executable`.
+- The build is reproducible: a build with and one without the Docker cache give the
+  same sha256 at the same commit.
+- If a pinned Alpine package disappears from the repository, the build stops on
+  purpose; update the pin to the version in the pinned image (`apk policy <pkg>`).
+- Operators use the release binary and compare its sha256; whoever builds
+  themselves uses this Docker build only.
 
 `make build` fails on purpose if Go is not 1.26.x (consensus safety). Do not change
 the Go version without coordinating with the validators.
 
-Vulnerability scan: `govulncheck ./...`, built with the same Go version:
+Vulnerability scan: `govulncheck ./...`, or on the release binary
+`govulncheck -mode=binary build/release/medasdigitald`, built with the same Go version:
 `GOBIN=$PWD/build/tools-go126 go install golang.org/x/vuln/cmd/govulncheck@latest`.
 
 ## Test
@@ -96,12 +103,17 @@ bin/medasdigitald --home .localnet/home q bank balances $(bin/medasdigitald --ho
 
 ## Upgrades
 
-Mainnet (v1.0.1) has never been upgraded through `x/upgrade`. The infrastructure
-exists since branch `feat/upgrade-v2`; the first mainnet upgrade will be `v2`.
+Mainnet was upgraded from v1.0.1 to v2.0.0 through `x/upgrade` (upgrade `v2`,
+5 October 2026, height 10273674). Upgrade `v3` (Cosmos SDK v0.53, ibc-go v10,
+wasmd v0.61 with wasmvm 3) is prepared on branch `feat/upgrade-v3`.
 
 Layout:
 - `app/upgrades/types.go`: `upgrades.Upgrade{UpgradeName, CreateUpgradeHandler, StoreUpgrades}`.
-- `app/upgrades/<name>/`: one package per upgrade (currently `v2`, which only runs `RunMigrations`).
+- `app/upgrades/<name>/`: one package per upgrade:
+  - `v2` only runs `RunMigrations`;
+  - `v3` runs `RunMigrations` (ibc 6 -> 8, transfer 5 -> 6) and deletes the stores
+    `capability` and `feeibc` (modules removed with ibc-go v10). Their old entries stay
+    in the x/upgrade version map (`SetModuleVersionMap` only writes).
 - `app/upgrades.go`: the `Upgrades` list, `setUpgradeHandlers()` and
   `setUpgradeStoreLoader()`. The store loader reads `data/upgrade-info.json`, is
   skipped for `--unsafe-skip-upgrades` heights, and is only set for known plan names.
@@ -113,52 +125,56 @@ Layout:
 Adding an upgrade:
 1. Create `app/upgrades/vN/upgrades.go` with `UpgradeName = "vN"`, a handler that
    runs `mm.RunMigrations` plus any custom logic, and `StoreUpgrades`. New modules
-   go into `Added`, which is required, otherwise their store is missing.
+   go into `Added`, which is required, otherwise their store is missing; removed
+   modules go into `Deleted`.
 2. Append it to `Upgrades` in `app/upgrades.go`. Never remove an upgrade that has
    been applied on mainnet: the binary would then refuse to process blocks.
 3. For changed module state, bump that module's `ConsensusVersion` and register a
    migration in its `RegisterServices`.
-4. Run `scripts/upgrade-test.sh` (with `UPGRADE_NAME=vN`, and `OLD_BINARY` = the
-   currently deployed release).
+4. Run `scripts/upgrade-test.sh` (with `UPGRADE_NAME=vN`, `OLD_BINARY` = the
+   currently deployed release and `EXPECTED_MIGRATIONS`).
 
 Upgrade test (`scripts/upgrade-test.sh`, about 5 minutes, no Cosmovisor):
 - Binaries:
-  - old = the mainnet binary `binaries/v1.0.1/medasdigitald`. It loads
-    libwasmvm 2.1.2 (sha256 checked) from a "system" directory
-    `.localnet/syslib` via `LD_LIBRARY_PATH`, like `/lib` on the validators.
+  - old = the deployed release, default `build/upgrade-old/medasdigitald` (copy the
+    v2.0.0 release binary there); its sha256 is checked against `OLD_SHA256`
+    (default: the v2.0.0 release). Both binaries are static and map no libwasmvm.
   - new = the static `make build-release` output (skip the build with `SKIP_BUILD=1`).
-  - The library stays in place; the test checks via `/proc/<pid>/maps` which
-    binary loads it.
 - Before the upgrade the module versions must equal `scripts/mainnet-module-versions.json`.
+- After the upgrade they must equal the list before with exactly the changes in
+  `EXPECTED_MIGRATIONS` (default `ibc=8 transfer=6`).
 - `app/ante.go` keeps `wasmkeeper.NewTxContractsDecorator()` (decided). It is
-  the wasmd 0.54 setup-cost discount for repeated calls to the same code in a tx,
+  the wasmd setup-cost discount for repeated calls to the same code in a tx,
   and without it the keeper logs a warning on every contract call.
 - Flow:
-  1. On v1.0.1, create state: bank, wasm (store, instantiate, query), x/group
+  1. On the old binary, create state: bank, wasm (store, instantiate, query), x/group
      (group, policy, proposal, vote) and a tokenfactory denom.
   2. Gov upgrade proposal, then the halt.
   3. Swap the binary.
   4. Verify:
      - state at the last pre-upgrade height is identical via both binaries,
-     - module versions unchanged,
-     - libwasmvm-version 2.1.2 -> 2.2.9,
+     - module versions: exactly the expected migrations,
+     - libwasmvm-version 2.2.9 -> 3.0.10,
      - wasm execute, new upload, group exec, distribution withdrawal,
-       tokenfactory update, a gov proposal and bank send all work.
+       tokenfactory update, a gov proposal and bank send all work,
+     - transactions signed by the old binary are accepted (both sign modes).
   5. Genesis export plus `genesis validate`.
-- `make build-upgrade-binaries` (old from `OLD_REF` with go1.22.11, new dynamic)
-  still exists for development builds.
+- The test of `v2` (from v1.0.1, with a system libwasmvm) is in the git history.
+- `make build-upgrade-binaries` (old from `OLD_REF`, new dynamic) still exists for
+  development builds.
 - The Wasm directory (contract code and cache) is `<home>/wasm`, not
-  `<home>/data/wasm`. Copies and backups need both. v2 uses a new cache
-  directory and leaves the old one untouched.
+  `<home>/data/wasm`; `app.DefaultNodeHome` takes `--home` from the command line.
+  Copies and backups need both. A new wasmvm version builds a new cache directory
+  and leaves the old one untouched.
 
-Behaviour worth knowing (verified on the localnet):
+Behaviour worth knowing (verified on the localnet for `v2` and `v3`):
 - **At the upgrade height the old binary does not exit.** It logs
-  `UPGRADE "v2" NEEDED` and `CONSENSUS FAILURE!!!`, and the process keeps running.
+  `UPGRADE "vN" NEEDED` and `CONSENSUS FAILURE!!!`, and the process keeps running.
   `/status` then shows the upgrade height (the block is stored), while
   `/abci_info` shows the last committed app height (one lower). Stop it and start
   the new binary.
 - **Old binary after the upgrade:** it starts, then fails at the first block with
-  `wrong app version 0, upgrade handler is missing for v2 upgrade plan`. Nothing
+  `wrong app version 0, upgrade handler is missing for vN upgrade plan`. Nothing
   is committed, and the new binary continues cleanly.
 - **New binary before the upgrade height:** with a passed plan it fails with
   `BINARY UPDATED BEFORE TRIGGER!`, commits nothing, and the old binary continues
@@ -168,23 +184,22 @@ Behaviour worth knowing (verified on the localnet):
 
 ## Mainnet state
 
-Verified on a validator:
-- `/usr/local/bin/medasdigitald` sha256
-  `676a9d2f4f0648994a7da8b30ab4fbbd69018bd82c23f1c077e2b01044871a68`, identical to
-  `binaries/v1.0.1/medasdigitald`. It reports commit `a77373b` but has the
-  dependencies of `050907c` (CometBFT v0.38.21); the app code of both commits is identical.
+- Binary: release v2.0.0, sha256
+  `4df5db896514dc9795173274ec745dc73b630c90082960b96aad75b508b99bba` (static).
+  Upgrade `v2` applied at height 10273674.
 - `genesis.json` sha256
   `e4c22a18aa3a9577fa0565785bc6dfe1648a43f47c0e6bbcb5f236a6f635f9b0`, identical to
   `genesis/mainnet/config/genesis.json` on `main` (last commit `9f506bd`).
-- Module versions (`q upgrade module-versions` on a validator, 30 modules; the JSON
-  output omits version 0), stored in `scripts/mainnet-module-versions.json`:
+- Module versions (`q upgrade module-versions`, 30 modules; the JSON output omits
+  version 0), stored in `scripts/mainnet-module-versions.json`, unchanged by `v2`
+  (checked again on 2026-12-07):
   06-solomachine 0, 07-tendermint 0, runtime 0, auth 5, authz 2, bank 4,
   capability 1, circuit 1, consensus 1, crisis 2, distribution 3, evidence 1,
   feegrant 2, feeibc 2, genutil 1, gov 5, group 2, ibc 6, interchainaccounts 3,
   medasdigital 1, mint 2, nft 1, params 1, slashing 4, staking 5, tokenfactory 1,
   transfer 5, upgrade 2, vesting 1, wasm 4.
-  `upgrade-test.sh` checks the v1.0.1 localnet against this list exactly before
-  the upgrade.
+  `upgrade-test.sh` checks the old localnet against this list exactly before the
+  upgrade.
 
 ## Rules
 
