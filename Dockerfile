@@ -9,8 +9,8 @@
 # libwasmvm statically, so it does not use /lib/libwasmvm.x86_64.so of the
 # host, which the running v1.0.1 binary still needs.
 
-# golang:1.26.8-alpine3.24
-ARG GO_IMAGE=golang:1.26.8-alpine3.24@sha256:8ac98ca534ac3f51e1f420a1dd2c15e74c75cfa0f23f3ad27eb5d7236c349a0c
+# golang:1.26.11-alpine3.24
+ARG GO_IMAGE=golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab
 
 FROM ${GO_IMAGE} AS builder
 
