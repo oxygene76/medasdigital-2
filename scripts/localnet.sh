@@ -79,10 +79,16 @@ node_pid() {
 	local pid
 	pid="$(cat "$PID_FILE")"
 	# Make sure the pid still belongs to our node before we act on it.
-	if [ -r "/proc/$pid/cmdline" ] && tr '\0' ' ' <"/proc/$pid/cmdline" | grep -q -- "$HOME_DIR"; then
+	# (No pipe into grep -q here: under pipefail an early exit of grep -q can
+	# make the pipeline fail with SIGPIPE although the pid matches.)
+	local cmd=""
+	[ -r "/proc/$pid/cmdline" ] && cmd="$(tr '\0' ' ' <"/proc/$pid/cmdline")"
+	case "$cmd" in
+	*"$HOME_DIR"*)
 		echo "$pid"
 		return 0
-	fi
+		;;
+	esac
 	return 1
 }
 
