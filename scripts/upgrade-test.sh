@@ -141,8 +141,9 @@ log "new: $NEW_BINARY sha256 $(sha256 "$NEW_BINARY") (static)"
 require_tools
 stop_node
 wipe_localnet
-# The wasm data directory of medasdigitald is <DefaultNodeHome>/wasm (app/wasm.go),
-# not <--home>/wasm: keep it inside the localnet.
+# The wasm data directory is <home>/wasm: app.DefaultNodeHome takes --home from the
+# command line (client/v2 helpers.GetNodeHomeDirectory). Calls without --home fall
+# back to MEDASDIGITAL_HOME, so it is set to the localnet home as well.
 export MEDASDIGITAL_HOME="$HOME_DIR"
 
 # ----------------------------------------------------------- old: create state

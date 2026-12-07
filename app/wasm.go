@@ -54,7 +54,7 @@ func (app *App) registerWasmModules(
 		app.TransferKeeper,
 		app.MsgServiceRouter(),
 		app.GRPCQueryRouter(),
-		DefaultNodeHome, // wasmd joins "wasm": the contract code stays in <DefaultNodeHome>/wasm, as in v2
+		DefaultNodeHome, // wasmd joins "wasm": <home>/wasm as in v2 (DefaultNodeHome is the --home of the call, client/v2 helpers.GetNodeHomeDirectory)
 		nodeConfig,
 		wasmtypes.VMConfig{},
 		wasmkeeper.BuiltInCapabilities(),
