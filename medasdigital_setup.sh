@@ -63,6 +63,7 @@ COSMOVISOR_BIN_SHA256="be8424b018d3b934ccab875efcf23f82e92369df3681d092f13a5a7d4
 # The upgrade name must match the name in the governance upgrade proposal.
 UPGRADES=(
   "v2|v2.0.0|https://github.com/oxygene76/medasdigital-2/releases/download/v2.0.0/medasdigitald|4df5db896514dc9795173274ec745dc73b630c90082960b96aad75b508b99bba"
+  "v3|v3.0.0|https://github.com/oxygene76/medasdigital-2/releases/download/v3.0.0/medasdigitald|79df34b62dc66025d6b18d866148bc6dbe86376e9275121159bf649ad2d840d5"
 )
 
 # ------------------------------------------------------------------ HELPERS --
