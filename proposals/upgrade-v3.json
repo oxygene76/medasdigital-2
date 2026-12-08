@@ -1,0 +1,18 @@
+{
+  "messages": [
+    {
+      "@type": "/cosmos.upgrade.v1beta1.MsgSoftwareUpgrade",
+      "authority": "medas10d07y265gmmuvt4z0w9aw880jnsr700jl30dxf",
+      "plan": {
+        "name": "v3",
+        "height": "11281698",
+        "info": "https://github.com/oxygene76/medasdigital-2/releases/tag/v3.0.0"
+      }
+    }
+  ],
+  "metadata": "",
+  "deposit": "50000000umedas",
+  "title": "Upgrade to v3.0.0",
+  "summary": "Mandatory upgrade of medasdigital-2 to medasdigitald v3.0.0 (upgrade name v3) at height 11281698, expected around Thursday, 10 December 2026, 14:00 UTC. v3.0.0 updates Cosmos SDK to v0.53.9, CometBFT to v0.38.27, ibc-go to v10.7.0 and wasmd to v0.61.17 (wasmvm v3.0.10). It fixes the advisories GHSA-xhmq-g59g-c4cv (CometBFT, chain halt via BFT time) and GHSA-m5cv-cwvp-25hg (Cosmos SDK, block censorship in CheckTx), migrates the IBC state and removes the unused modules capability and ibc fee. Existing IBC channels and CosmWasm contracts keep working. v2.0.0 stops at the upgrade height, and every validator and full node must switch to v3.0.0 there. Release binary: https://github.com/oxygene76/medasdigital-2/releases/tag/v3.0.0 (sha256 79df34b62dc66025d6b18d866148bc6dbe86376e9275121159bf649ad2d840d5). Instructions: https://github.com/oxygene76/medasdigital-2/blob/main/docs/upgrades/v3.md. With Cosmovisor: place the binary in cosmovisor/upgrades/v3/bin before the upgrade height and check that 'medasdigitald status' works on the node (Cosmovisor needs it to switch); Cosmovisor then switches automatically.",
+  "expedited": true
+}
